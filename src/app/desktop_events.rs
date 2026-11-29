@@ -15,6 +15,7 @@ pub(super) fn route(
         Event::Connected {
             profile,
             server_name,
+            connected_host,
             credentials_saved,
         } => {
             let streaming = desktop.streaming;
@@ -23,7 +24,11 @@ pub(super) fn route(
             let initial_connection = desktop.reconnect_attempt == 0;
             desktop.connected = true;
             desktop.reconnect_attempt = 0;
-            desktop.status = format!("Connected to {} ({server_name})", profile.name);
+            desktop.status = format!(
+                "Connected to {} ({server_name}) via {connected_host}",
+                profile.name
+            );
+            desktop.connected_host = Some(connected_host);
             desktop.connection_profile = Some(profile.clone());
             if credentials_saved {
                 desktop.connection_credentials = Some(CredentialSource::Saved);

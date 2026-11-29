@@ -3,6 +3,7 @@ use maccanvas::apple_hps::cursor;
 
 pub(super) struct Desktop {
     pub session: Option<Session>,
+    pub connected_host: Option<String>,
     pub connection_profile: Option<Profile>,
     pub connection_credentials: Option<CredentialSource>,
     pub reconnect: Option<Reconnect>,
@@ -43,6 +44,7 @@ impl Desktop {
         let now = Instant::now();
         Self {
             session: None,
+            connected_host: None,
             connection_profile: None,
             connection_credentials: None,
             reconnect: None,

@@ -134,6 +134,7 @@ impl Fixture {
     fn client(&self, guard: &Guard, pinned: Option<SshHostKey>, saved: bool) -> Client {
         Client::start(Request {
             profile: Profile {
+                secondary_host: String::new(),
                 id: Uuid::new_v4(),
                 name: "SSH fixture".into(),
                 host: "127.0.0.1".into(),

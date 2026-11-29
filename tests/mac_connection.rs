@@ -199,3 +199,27 @@ fn mac_login_never_downgrades_to_unauthenticated_or_password_only() {
     drop(stream);
     server.join().unwrap();
 }
+
+#[test]
+fn lan_address_is_preferred_and_fallback_does_not_change_the_profile() {
+    use maccanvas::{profiles::Profile, protocol::connect_with_host};
+    let lan = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = lan.local_addr().unwrap().port();
+    let secondary = TcpListener::bind(("::1", port)).unwrap();
+    let profile = Profile {
+        id: uuid::Uuid::new_v4(),
+        name: "Dual address fixture".into(),
+        host: "127.0.0.1".into(),
+        secondary_host: "::1".into(),
+        port,
+        authentication: AuthMode::MacLogin,
+        has_saved_credentials: false,
+    };
+    let (stream, host) = connect_with_host(&profile).unwrap();
+    assert_eq!(host, profile.host);
+    assert_eq!(stream.peer_addr().unwrap(), lan.local_addr().unwrap());
+    drop(lan);
+    let (stream, host) = connect_with_host(&profile).unwrap();
+    assert_eq!(host, profile.secondary_host);
+    assert_eq!(stream.peer_addr().unwrap(), secondary.local_addr().unwrap());
+}

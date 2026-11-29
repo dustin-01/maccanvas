@@ -290,11 +290,14 @@ fn prepare_ssh(app: &App, state: &mut State) -> Result<()> {
     }
     state.release()?;
     if state.active.files.client.is_none() {
-        let profile = state
+        let mut profile = state
             .active
             .connection_profile
             .clone()
             .ok_or_else(|| Error::Transfer("The active Mac is unavailable".into()))?;
+        if let Some(host) = &state.active.connected_host {
+            profile.host.clone_from(host);
+        }
         let saved = profile.authentication == AuthMode::MacLogin && profile.has_saved_credentials;
         app.set_files_host(profile.host.clone().into());
         app.set_files_has_saved(saved);

@@ -5,12 +5,12 @@ mod cursor_capture;
 mod desktop_events;
 mod desktops;
 mod files_ui;
+mod keyboard;
 
 use desktops::Desktop;
 
 use std::{
     cell::RefCell,
-    collections::HashMap,
     path::PathBuf,
     rc::Rc,
     sync::atomic::{AtomicBool, Ordering},
@@ -93,8 +93,7 @@ struct State {
     pending_pointer: Option<(u16, u16)>,
     scroll: input::ScrollAccumulator,
     scroll_scale: input::ScrollScale,
-    keys: HashMap<String, u32>,
-    modifiers: [bool; 4],
+    keyboard: keyboard::Keyboard,
     theme_checked: Instant,
     #[cfg(windows)]
     updater: Updater,
@@ -137,6 +136,7 @@ impl State {
         self.audit.event("configuration.saved", Level::Info, json!({
             "profile.count":self.settings.profiles.len(), "ui.sidebar_open":self.settings.sidebar_open,
             "ui.show_fps":self.settings.show_fps, "input.ctrl_as_command":self.settings.ctrl_as_command,
+            "input.windows_word_editing":self.settings.windows_word_editing,
             "ui.fit_view":self.settings.fit_view,
             "security.require_windows_hello":self.settings.require_windows_hello,
             "rfb.streaming":self.settings.streaming,
@@ -167,30 +167,12 @@ impl State {
     fn release(&mut self) -> Result<()> {
         self.pending_pointer = None;
         self.scroll.clear();
-        let keys: Vec<_> = self.keys.drain().map(|(_, value)| value).collect();
-        let modifiers = std::mem::take(&mut self.modifiers);
+        let keyboard = std::mem::take(&mut self.keyboard);
         let buttons = std::mem::take(&mut self.buttons);
         if self.active.session.as_ref().is_none_or(Session::is_closed) {
             return Ok(());
         }
-        for keysym in keys {
-            self.send(Command::Key {
-                keysym,
-                down: false,
-            })?;
-        }
-        for (pressed, keysym) in
-            modifiers
-                .into_iter()
-                .zip([input::SHIFT, input::CONTROL, input::OPTION, input::COMMAND])
-        {
-            if pressed {
-                self.send(Command::Key {
-                    keysym,
-                    down: false,
-                })?;
-            }
-        }
+        keyboard.release(|command| self.send(command))?;
         if buttons != 0 {
             self.send(Command::Pointer {
                 x: self.pointer.0,
@@ -330,6 +312,7 @@ fn row_id(app: &App, index: i32) -> Result<Uuid> {
 }
 
 fn profile_from_form(app: &App, state: &State) -> Result<Profile> {
+    let secondary_host = app.get_secondary_host().trim().to_owned();
     let host = app.get_host().trim().to_owned();
     let name = app.get_machine_name().trim().to_owned();
     let port = app
@@ -351,6 +334,7 @@ fn profile_from_form(app: &App, state: &State) -> Result<Profile> {
     if let Some(previous) = previous
         && previous.has_saved_credentials
         && (previous.host != host
+            || previous.secondary_host != secondary_host
             || previous.port != port
             || previous.authentication != authentication)
     {
@@ -362,6 +346,7 @@ fn profile_from_form(app: &App, state: &State) -> Result<Profile> {
         id: previous.map_or(state.draft_id, |profile| profile.id),
         name: if name.is_empty() { host.clone() } else { name },
         host,
+        secondary_host,
         port,
         authentication,
         has_saved_credentials: previous.is_some_and(|profile| profile.has_saved_credentials),
@@ -374,6 +359,7 @@ fn set_profile_form(app: &App, profile: Option<&Profile>) {
     if let Some(profile) = profile {
         app.set_machine_name(profile.name.as_str().into());
         app.set_host(profile.host.as_str().into());
+        app.set_secondary_host(profile.secondary_host.as_str().into());
         app.set_port(profile.port.to_string().into());
         app.set_auth_mode(if profile.authentication == AuthMode::MacLogin {
             0
@@ -385,6 +371,7 @@ fn set_profile_form(app: &App, profile: Option<&Profile>) {
     } else {
         app.set_machine_name("".into());
         app.set_host("".into());
+        app.set_secondary_host("".into());
         app.set_port("5900".into());
         app.set_auth_mode(0);
         app.set_has_saved(false);
@@ -435,6 +422,7 @@ fn preferences(app: &App, state: &Rc<RefCell<State>>) -> Result<()> {
     state.settings.auto_clipboard_sync = app.get_auto_clipboard_sync();
     state.settings.capture_cursor_fullscreen = app.get_capture_cursor_fullscreen();
     state.settings.ctrl_as_command = app.get_ctrl_as_command();
+    state.settings.windows_word_editing = app.get_windows_word_editing();
     let scroll_position = app.get_scroll_speed_position().round() as u8;
     if scroll_position != state.settings.scroll_speed_position {
         state.scroll.clear();
@@ -1339,6 +1327,7 @@ pub fn run(
     app.set_glass_enabled(theme::glass_enabled()?);
     app.set_capture_cursor_fullscreen(settings.capture_cursor_fullscreen);
     app.set_ctrl_as_command(settings.ctrl_as_command);
+    app.set_windows_word_editing(settings.windows_word_editing);
     app.set_require_windows_hello(settings.require_windows_hello);
     app.set_sidebar_open(settings.sidebar_open || settings.profiles.is_empty());
     app.set_show_fps(settings.show_fps);
@@ -1429,8 +1418,7 @@ pub fn run(
         pending_pointer: None,
         scroll: input::ScrollAccumulator::default(),
         scroll_scale: input::ScrollScale::system()?,
-        keys: HashMap::new(),
-        modifiers: [false; 4],
+        keyboard: keyboard::Keyboard::default(),
         theme_checked: Instant::now(),
         #[cfg(windows)]
         updater,
@@ -1964,6 +1952,35 @@ pub fn run(
         }
     });
     let weak = app.as_weak();
+    let forget_state = state.clone();
+    app.on_forget_login(move || {
+        let Some(app) = weak.upgrade() else { return };
+        let result = (|| -> Result<()> {
+            let mut state = forget_state.borrow_mut();
+            let index = state
+                .selected
+                .ok_or_else(|| Error::Configuration("Select a Mac first".into()))?;
+            let id = state.settings.profiles[index].id;
+            if state.desktop(id).is_some() {
+                return Err(Error::Configuration(
+                    "Disconnect this Mac before editing it".into(),
+                ));
+            }
+            (AuditedVault {
+                scope: &state.audit,
+            })
+            .delete(id)?;
+            state.settings.profiles[index].has_saved_credentials = false;
+            app.set_has_saved(false);
+            app.set_use_saved(false);
+            model(&app, &state);
+            state.persist()
+        })();
+        if let Err(error) = result {
+            notify(&app, error);
+        }
+    });
+    let weak = app.as_weak();
     let delete_state = state.clone();
     app.on_delete_machine(move || {
         let Some(app) = weak.upgrade() else { return };
@@ -2179,7 +2196,7 @@ pub fn run(
                 && event.repeat
                 && !key
                     .as_ref()
-                    .is_some_and(|(id, _)| state.keys.contains_key(id))
+                    .is_some_and(|(id, _)| state.keyboard.is_held(id))
             {
                 return Ok(());
             }
@@ -2193,39 +2210,28 @@ pub fn run(
             {
                 paste_windows(&app, &mut state)?;
             }
-            let modifiers = [
-                event.modifiers.shift,
-                event.modifiers.control && !app.get_ctrl_as_command(),
-                event.modifiers.alt,
-                event.modifiers.meta || (event.modifiers.control && app.get_ctrl_as_command()),
-            ];
-            for (index, keysym) in [input::SHIFT, input::CONTROL, input::OPTION, input::COMMAND]
-                .into_iter()
-                .enumerate()
-            {
-                if state.modifiers[index] != modifiers[index] && (down || !modifiers[index]) {
-                    state.send(Command::Key {
-                        keysym,
-                        down: modifiers[index],
-                    })?;
-                    state.modifiers[index] = modifiers[index];
-                }
-            }
-            if let Some((identifier, symbol)) = key {
-                if down {
-                    state.keys.insert(identifier, symbol);
-                    state.send(Command::Key {
-                        keysym: symbol,
-                        down: true,
-                    })?;
-                } else if let Some(symbol) = state.keys.remove(&identifier) {
-                    state.send(Command::Key {
-                        keysym: symbol,
-                        down: false,
-                    })?;
-                }
-            }
-            Ok(())
+            let State {
+                active,
+                keyboard,
+                settings,
+                ..
+            } = &mut *state;
+            let session = active
+                .session
+                .as_ref()
+                .ok_or_else(|| Error::Protocol("No active connection".into()))?;
+            keyboard.forward(
+                key,
+                down,
+                [
+                    event.modifiers.shift,
+                    event.modifiers.control,
+                    event.modifiers.alt,
+                    event.modifiers.meta,
+                ],
+                settings,
+                |command| session.send(command),
+            )
         })();
         if let Err(error) = result {
             notify(&app, error);

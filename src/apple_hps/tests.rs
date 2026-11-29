@@ -433,6 +433,7 @@ fn encrypted_apple_peer(
     let session = Session::start(
         Request {
             profile: Profile {
+                secondary_host: String::new(),
                 id: Uuid::new_v4(),
                 name: "HEVC test".into(),
                 host: address.ip().to_string(),

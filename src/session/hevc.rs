@@ -44,7 +44,7 @@ pub(super) fn run(
     if control.cancelled.load(Ordering::Acquire) {
         return Ok(());
     }
-    let stream = protocol::connect(&request.profile)?;
+    let (stream, connected_host) = protocol::connect_with_host(&request.profile)?;
     request.audit.critical(
         "network.connection.established",
         Level::Info,
@@ -163,6 +163,7 @@ pub(super) fn run(
                         request.generation,
                         Event::Connected {
                             profile: connected,
+                            connected_host: connected_host.clone(),
                             server_name: client.info.name.clone(),
                             credentials_saved,
                         },

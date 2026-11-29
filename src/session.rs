@@ -30,6 +30,7 @@ pub type Frames = Arc<Mutex<Option<Arc<Framebuffer>>>>;
 pub enum Event {
     Connected {
         profile: Profile,
+        connected_host: String,
         server_name: String,
         credentials_saved: bool,
     },
@@ -395,7 +396,7 @@ fn run(
     if control.cancelled.load(Ordering::Acquire) {
         return Ok(());
     }
-    let stream = protocol::connect(&request.profile)?;
+    let (stream, connected_host) = protocol::connect_with_host(&request.profile)?;
     request.audit.critical("network.connection.established", Level::Info, json!({
         "server.socket.address": stream.peer_addr()?.ip().to_string(), "server.socket.port": stream.peer_addr()?.port(),
         "client.socket.address": stream.local_addr()?.ip().to_string(), "client.socket.port": stream.local_addr()?.port(),
@@ -523,6 +524,7 @@ fn run(
             generation,
             Event::Connected {
                 profile,
+                connected_host,
                 server_name: info.name,
                 credentials_saved,
             },

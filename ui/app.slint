@@ -116,6 +116,7 @@ export component App inherits Window {
 
     in-out property <string> machine-name;
     in-out property <string> host;
+    in-out property <string> secondary-host;
     in-out property <string> port: "5900";
     in-out property <string> username;
     in-out property <string> password;
@@ -126,6 +127,7 @@ export component App inherits Window {
     in-out property <bool> require-windows-hello: true;
     in-out property <bool> capture-cursor-fullscreen;
     in-out property <bool> ctrl-as-command: true;
+    in-out property <bool> windows-word-editing;
     in-out property <float> scroll-speed-position: 50;
     out property <float> scroll-multiplier: root.scroll-speed-position <= 50
         ? root.scroll-speed-position / 50
@@ -293,6 +295,7 @@ export component App inherits Window {
     callback disconnect-requested();
     callback save-machine();
     callback new-machine();
+    callback forget-login();
     callback delete-machine();
     callback select-machine(int);
     callback activate-machine(int);
@@ -523,8 +526,14 @@ export component App inherits Window {
                                 if root.selected-busy && !root.selected-connecting : Text { text: "Disconnect this Mac to change its details."; color: root.muted; wrap: word-wrap; }
                                 Caption { text: "Name"; }
                                 LineEdit { accessible-label: "Machine name"; text <=> root.machine-name; placeholder-text: "Mac mini"; enabled: !root.selected-busy; }
-                                Caption { text: "Host or IP address"; }
+                                if root.has-saved && !root.selected-busy : DetailsButton {
+                                    text: "Forget saved login to edit addresses";
+                                    clicked => { root.forget-login(); }
+                                }
+                                Caption { text: "Primary host or IP address"; }
                                 LineEdit { accessible-label: "Mac address"; text <=> root.host; placeholder-text: "192.168.1.50"; enabled: !root.has-saved && !root.selected-busy; }
+                                Caption { text: "Secondary address (optional)"; }
+                                LineEdit { accessible-label: "Secondary Mac address"; text <=> root.secondary-host; placeholder-text: "Tailscale IP or hostname"; enabled: !root.has-saved && !root.selected-busy; }
                                 HorizontalLayout {
                                     Caption { text: "Port"; }
                                     LineEdit { accessible-label: "VNC port"; width: 88px; text <=> root.port; input-type: InputType.number; enabled: !root.has-saved && !root.selected-busy; }
@@ -800,6 +809,8 @@ export component App inherits Window {
                                 CheckBox { text: "Automatically sync clipboard contents"; checked <=> root.auto-clipboard-sync; toggled => { root.save-preferences(); } }
                                 Text { text: "Share copied plain text with the Mac you are viewing over SSH."; color: root.muted; font-size: 11px; wrap: word-wrap; }
                                 CheckBox { text: "Ctrl shortcuts act as Command"; checked <=> root.ctrl-as-command; toggled => { root.save-preferences(); } }
+                                CheckBox { text: "Windows-style word editing"; checked <=> root.windows-word-editing; toggled => { root.save-preferences(); } }
+                                Text { text: "Ctrl+Left/Right moves by word. Add Shift to select. Ctrl+Backspace deletes the previous word."; color: root.muted; font-size: 11px; wrap: word-wrap; }
                                 if !root.mac-client : CheckBox { text: "Capture cursor on fullscreen"; checked <=> root.capture-cursor-fullscreen; toggled => { root.save-preferences(); } }
                                 VerticalLayout {
                                     spacing: 2px;

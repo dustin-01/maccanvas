@@ -92,11 +92,32 @@ fn bounded_bytes(reader: &mut impl Read, length: usize, maximum: usize) -> Resul
 }
 
 pub fn connect(profile: &Profile) -> Result<TcpStream> {
+    connect_with_host(profile).map(|(stream, _)| stream)
+}
+
+pub fn connect_with_host(profile: &Profile) -> Result<(TcpStream, String)> {
     profile.validate()?;
-    let addresses: Vec<_> = (profile.host.as_str(), profile.port)
-        .to_socket_addrs()?
-        .take(8)
-        .collect();
+    match connect_host(&profile.host, profile.port) {
+        Ok(stream) => Ok((stream, profile.host.clone())),
+        Err(first)
+            if !profile.secondary_host.is_empty()
+                && !profile.secondary_host.eq_ignore_ascii_case(&profile.host) =>
+        {
+            connect_host(&profile.secondary_host, profile.port)
+                .map(|stream| (stream, profile.secondary_host.clone()))
+                .map_err(|second| {
+                    Error::ConnectionLost(format!(
+                        "Primary {}: {first}. Secondary {}: {second}",
+                        profile.host, profile.secondary_host
+                    ))
+                })
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn connect_host(host: &str, port: u16) -> Result<TcpStream> {
+    let addresses: Vec<_> = (host, port).to_socket_addrs()?.take(8).collect();
     if addresses.is_empty() {
         return Err(Error::Protocol(
             "The host did not resolve to an address".into(),

@@ -33,6 +33,8 @@ pub struct Profile {
     pub id: Uuid,
     pub name: String,
     pub host: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub secondary_host: String,
     pub port: u16,
     pub authentication: AuthMode,
     pub has_saved_credentials: bool,
@@ -46,13 +48,16 @@ impl Profile {
                 "Machine name must be 1-100 characters".into(),
             ));
         }
-        if self.host.is_empty()
-            || self.host.len() > 253
-            || self
-                .host
-                .chars()
-                .any(|c| c.is_whitespace() || c.is_control() || "/\\@".contains(c))
-            || (self.host.contains(':') && self.host.parse::<std::net::Ipv6Addr>().is_err())
+        let invalid_host = |host: &str| {
+            host.is_empty()
+                || host.len() > 253
+                || host
+                    .chars()
+                    .any(|c| c.is_whitespace() || c.is_control() || "/\\@".contains(c))
+                || (host.contains(':') && host.parse::<std::net::Ipv6Addr>().is_err())
+        };
+        if invalid_host(&self.host)
+            || (!self.secondary_host.is_empty() && invalid_host(&self.secondary_host))
             || self.port == 0
         {
             return Err(Error::Configuration(
@@ -75,6 +80,7 @@ pub struct SshHostKey {
 impl SshHostKey {
     pub fn validate(&self) -> Result<()> {
         Profile {
+            secondary_host: String::new(),
             id: Uuid::nil(),
             name: "SSH host".into(),
             host: self.host.clone(),
@@ -116,6 +122,8 @@ pub struct Settings {
     #[serde(default)]
     pub recent_macs: Vec<Uuid>,
     pub ctrl_as_command: bool,
+    #[serde(default = "default_word_editing")]
+    pub windows_word_editing: bool,
     #[serde(default = "normal_scroll_position")]
     pub scroll_speed_position: u8,
     #[serde(default)]
@@ -150,6 +158,10 @@ fn enabled() -> bool {
     true
 }
 
+fn default_word_editing() -> bool {
+    cfg!(windows)
+}
+
 fn normal_scroll_position() -> u8 {
     50
 }
@@ -161,6 +173,7 @@ impl Default for Settings {
             profiles: Vec::new(),
             recent_macs: Vec::new(),
             ctrl_as_command: cfg!(windows),
+            windows_word_editing: default_word_editing(),
             scroll_speed_position: normal_scroll_position(),
             capture_cursor_fullscreen: false,
             require_windows_hello: true,
@@ -276,6 +289,7 @@ mod tests {
         let mut settings = Settings::default();
         for name in ["A", "B", "C", "D"] {
             settings.profiles.push(Profile {
+                secondary_host: String::new(),
                 id: Uuid::new_v4(),
                 name: name.into(),
                 host: "mac.local".into(),
@@ -315,6 +329,7 @@ mod tests {
     fn settings_never_serialize_credentials() {
         let settings = Settings {
             profiles: vec![Profile {
+                secondary_host: String::new(),
                 id: Uuid::new_v4(),
                 name: "Mac mini".into(),
                 host: "100.64.0.10".into(),
@@ -392,6 +407,7 @@ mod tests {
     #[test]
     fn rejects_credentials_in_host_urls() {
         let profile = Profile {
+            secondary_host: String::new(),
             id: Uuid::new_v4(),
             name: "Mac".into(),
             host: "user:secret@example.test".into(),
@@ -415,5 +431,6 @@ mod tests {
         assert!(settings.show_fps);
         assert!(!settings.fit_view);
         assert_eq!(settings.scroll_speed_position, 50);
+        assert_eq!(settings.windows_word_editing, cfg!(windows));
     }
 }

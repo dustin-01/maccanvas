@@ -41,6 +41,7 @@ fn runtime_log_failure_is_sticky_and_blocks_vnc_and_ssh_before_credentials_or_ne
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
     let profile = Profile {
+        secondary_host: String::new(),
         id: Uuid::new_v4(),
         name: "Audit fixture".into(),
         host: "127.0.0.1".into(),

@@ -201,6 +201,9 @@ You can also use **Copy Mac** and **Send Windows** for a one-time transfer.
 
 With **Ctrl shortcuts act as Command** enabled, Ctrl+F, Ctrl+C, and Ctrl+V
 send the corresponding Mac Command shortcuts while the remote desktop is focused.
+**Windows-style word editing** is a separate setting, enabled by default on Windows.
+Ctrl+Left/Right moves by word, Ctrl+Shift+Left/Right selects by word, and
+Ctrl+Backspace deletes the previous word.
 Use **Files** for file transfers. Both panels share one SSH
 connection, including the same login and host-key verification. Closing a panel
 keeps the established SSH connection open.
@@ -223,8 +226,12 @@ You may instead enter credentials manually; this does not unlock the saved login
 Unsaved credentials stay in zeroizing process memory only while connected, so
 stream-mode changes can reconnect without saving them. Disconnecting clears them.
 
-Delete a Mac in the app to remove its saved credential. Saved logins are tied to
-their original address. Hello is an app approval gate, not extra vault encryption:
+In a Mac's Details, enter its LAN IP as the primary address and optionally enter
+its Tailscale IP or hostname as the secondary. Each connection tries the primary
+first, then the secondary if DNS or TCP connection fails. Both use the configured
+VNC port. Files and Clipboard use the address that opened the screen session.
+Choose **Forget saved login to edit addresses** to update an existing protected
+profile, then save its login again when connecting. Hello is an app approval gate, not extra vault encryption:
 other software running as your Windows user may access generic Windows credentials.
 
 ## Security logging
