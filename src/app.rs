@@ -165,6 +165,7 @@ impl State {
     }
 
     fn release(&mut self) -> Result<()> {
+        self.active.files.cancel_clipboard_paste();
         self.pending_pointer = None;
         self.scroll.clear();
         let keyboard = std::mem::take(&mut self.keyboard);
@@ -2114,6 +2115,7 @@ pub fn run(
                 } else if button != 0 {
                     state.flush_pointer()?;
                     if event.kind == PointerEventKind::Down {
+                        state.active.files.cancel_clipboard_paste();
                         state.buttons |= button;
                     }
                     if event.kind == PointerEventKind::Up {
@@ -2201,12 +2203,31 @@ pub fn run(
                 return Ok(());
             }
             state.flush_pointer()?;
+            let command_chord = (event.modifiers.meta
+                || (event.modifiers.control && app.get_ctrl_as_command()))
+                && !event.modifiers.alt;
+            let paste = command_chord && matches!(event.text.as_str(), "v" | "V");
+            if down && key.is_some() {
+                if paste
+                    && !event.modifiers.shift
+                    && state.settings.auto_clipboard_sync
+                    && state.active.files.wait_to_paste()
+                {
+                    return Ok(());
+                }
+                state.active.files.cancel_clipboard_paste();
+            }
+            if down
+                && !event.repeat
+                && command_chord
+                && matches!(event.text.as_str(), "c" | "C" | "x" | "X")
+            {
+                files_ui::remote_copy(&mut state.active.files);
+            }
             if down
                 && app.get_clipboard_shared()
                 && !(state.settings.auto_clipboard_sync && app.get_files_connected())
-                && (event.modifiers.meta || (event.modifiers.control && app.get_ctrl_as_command()))
-                && !event.modifiers.alt
-                && matches!(event.text.as_str(), "v" | "V")
+                && paste
             {
                 paste_windows(&app, &mut state)?;
             }
@@ -2506,6 +2527,88 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toolbar_keeps_the_last_action_visible_when_resizing_with_a_long_mac_name() {
+        use slint::{
+            LogicalPosition, PhysicalSize, Rgb8Pixel, SharedString,
+            platform::{
+                Platform, PointerEventButton, WindowAdapter, WindowEvent,
+                software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
+            },
+        };
+        use std::cell::Cell;
+
+        struct Headless(Rc<MinimalSoftwareWindow>);
+        impl Platform for Headless {
+            fn create_window_adapter(
+                &self,
+            ) -> std::result::Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+                Ok(self.0.clone())
+            }
+        }
+
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+        let app = App::new().unwrap();
+        app.set_connected(true);
+        app.set_editor_open(false);
+        app.set_motion_enabled(false);
+        app.set_connected_macs(ModelRc::new(VecModel::from(vec![
+            SharedString::from("Long named Watchdog Mac in the studio recording room"),
+            SharedString::from("Mac mini"),
+        ])));
+        app.set_active_mac_index(0);
+        let disconnects = Rc::new(Cell::new(0));
+        let clicked = disconnects.clone();
+        app.on_disconnect_requested(move || clicked.set(clicked.get() + 1));
+        app.show().unwrap();
+
+        for (index, width) in [720, 820, 919, 920, 1179, 1180, 1240, 720]
+            .into_iter()
+            .enumerate()
+        {
+            let height = 560;
+            window.set_size(PhysicalSize::new(width, height));
+            window.request_redraw();
+            let mut pixels = SharedPixelBuffer::<Rgb8Pixel>::new(width, height);
+            assert!(window.draw_if_needed(|renderer| {
+                renderer.render(pixels.make_mut_slice(), width as usize);
+            }));
+            let y = if width < 1180 { 28 } else { 35 };
+            let disconnect_fill = Rgb8Pixel::new(186, 41, 56);
+            let red: Vec<_> = (width / 2..width)
+                .filter(|x| pixels.as_slice()[(y * width + x) as usize] == disconnect_fill)
+                .collect();
+            let left = *red
+                .first()
+                .unwrap_or_else(|| panic!("No Disconnect button at {width}px"));
+            let right = *red.last().unwrap();
+            assert!(
+                red.len() >= 60 && right <= width - 16,
+                "Clipped Disconnect button at {width}px: {left}..={right}"
+            );
+
+            let y = if width < 1180 { 40.0 } else { 46.0 };
+            let position = LogicalPosition::new((left + right) as f32 / 2.0, y);
+            app.window()
+                .dispatch_event(WindowEvent::PointerMoved { position });
+            app.window().dispatch_event(WindowEvent::PointerPressed {
+                position,
+                button: PointerEventButton::Left,
+            });
+            app.window().dispatch_event(WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Left,
+            });
+            app.window().dispatch_event(WindowEvent::PointerExited);
+            assert_eq!(
+                disconnects.get(),
+                index + 1,
+                "Disconnect could not be clicked at {width}px"
+            );
+        }
+    }
 
     #[test]
     fn named_modifiers_never_become_shortcut_letters() {

@@ -3,6 +3,67 @@
 #import <LocalAuthentication/LocalAuthentication.h>
 #include <stdint.h>
 
+typedef struct {
+    uint8_t kind;
+    const uint8_t *bytes;
+    size_t len;
+} ClipPart;
+
+static NSPasteboardType mc_clip_type(uint8_t kind) {
+    switch (kind) {
+        case 'T': return NSPasteboardTypeString;
+        case 'H': return NSPasteboardTypeHTML;
+        case 'R': return NSPasteboardTypeRTF;
+        case 'P': return NSPasteboardTypePNG;
+        default: return nil;
+    }
+}
+
+bool mc_clip_has_files(void) {
+    @autoreleasepool {
+        return [NSPasteboard.generalPasteboard availableTypeFromArray:@[NSPasteboardTypeFileURL, @"NSFilenamesPboardType"]] != nil;
+    }
+}
+
+const void *mc_clip_read_data(uint8_t kind, size_t limit, ClipPart *part) {
+    @autoreleasepool {
+        NSPasteboard *board = NSPasteboard.generalPasteboard;
+        NSData *data = [board dataForType:mc_clip_type(kind)];
+        if (!data && kind == 'P') {
+            NSData *tiff = [board dataForType:NSPasteboardTypeTIFF];
+            if (tiff.length > 0 && tiff.length <= 128 * 1024 * 1024) {
+                NSBitmapImageRep *bitmap = [NSBitmapImageRep imageRepWithData:tiff];
+                if (bitmap && (uint64_t)bitmap.pixelsWide * bitmap.pixelsHigh <= 32 * 1024 * 1024) {
+                    data = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+                }
+            }
+        }
+        if (data.length == 0 || data.length > limit) return NULL;
+        *part = (ClipPart){kind, data.bytes, data.length};
+        return CFBridgingRetain(data);
+    }
+}
+
+void mc_clip_release(const void *data) { (void)CFBridgingRelease(data); }
+
+int mc_clip_write_parts(const ClipPart *parts, size_t count, int64_t expected, uint32_t *sequence) {
+    @autoreleasepool {
+        NSPasteboardItem *item = [[NSPasteboardItem alloc] init];
+        for (size_t i = 0; i < count; i++) {
+            NSPasteboardType type = mc_clip_type(parts[i].kind);
+            if (!type) return -1;
+            NSData *data = [NSData dataWithBytes:parts[i].bytes length:parts[i].len];
+            if (![item setData:data forType:type]) return -1;
+        }
+        NSPasteboard *board = NSPasteboard.generalPasteboard;
+        if (expected >= 0 && (uint32_t)expected != (uint32_t)board.changeCount) return 0;
+        [board clearContents];
+        if (![board writeObjects:@[item]]) return -1;
+        *sequence = (uint32_t)board.changeCount;
+        return 1;
+    }
+}
+
 // AppKit window access is confined to the Slint main thread.
 float mc_pointer_y(void) {
     NSView *view = NSApp.keyWindow.contentView;

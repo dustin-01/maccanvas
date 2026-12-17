@@ -34,6 +34,7 @@ export component Button inherits Rectangle {
     in property <bool> quiet: false;
     in property <bool> underlined: false;
     in property <bool> elide-text: false;
+    in property <length> content-padding: 13px;
     in property <bool> enabled: true;
     callback clicked();
     property <bool> key-down: false;
@@ -70,7 +71,7 @@ export component Button inherits Rectangle {
         animate opacity { duration: GlassTheme.motion ? 130ms : 0ms; easing: ease-out; }
     }
     content := HorizontalLayout {
-        alignment: center; padding-left: 13px; padding-right: 13px; spacing: 7px;
+        alignment: center; padding-left: root.content-padding; padding-right: root.content-padding; spacing: 7px;
         if root.icon.width > 0 : Image {
             source: root.icon; width: 18px; height: 18px;
             y: (parent.height - self.height) / 2;

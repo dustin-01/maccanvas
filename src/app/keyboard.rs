@@ -32,6 +32,32 @@ impl Keyboard {
         self.keys.contains_key(identifier)
     }
 
+    pub(super) fn paste(&self, mut send: impl FnMut(Command) -> Result<()>) -> Result<()> {
+        let [shift, control, alt, command, word] = self.modifiers;
+        if !self.keys.is_empty() || shift || control || alt || word {
+            return Ok(());
+        }
+        if !command {
+            send(Command::Key {
+                keysym: input::COMMAND,
+                down: true,
+            })?;
+        }
+        for down in [true, false] {
+            send(Command::Key {
+                keysym: u32::from(b'v'),
+                down,
+            })?;
+        }
+        if !command {
+            send(Command::Key {
+                keysym: input::COMMAND,
+                down: false,
+            })?;
+        }
+        Ok(())
+    }
+
     pub(super) fn release(self, mut send: impl FnMut(Command) -> Result<()>) -> Result<()> {
         for keysym in self.keys.into_values() {
             send(Command::Key {
@@ -136,6 +162,54 @@ mod tests {
             )
             .unwrap();
         events
+    }
+
+    #[test]
+    fn deferred_clipboard_paste_restores_the_remote_modifier_state() {
+        let settings = Settings {
+            ctrl_as_command: true,
+            ..Settings::default()
+        };
+        let mut keyboard = Keyboard::default();
+        let mut packets = Vec::new();
+        let mut paste = |keyboard: &Keyboard| {
+            packets.clear();
+            keyboard
+                .paste(|command| {
+                    let Command::Key { keysym, down } = command else {
+                        panic!("expected a key");
+                    };
+                    packets.push((keysym, down));
+                    Ok(())
+                })
+                .unwrap();
+            packets.clone()
+        };
+        assert_eq!(
+            paste(&keyboard),
+            [
+                (input::COMMAND, true),
+                (118, true),
+                (118, false),
+                (input::COMMAND, false)
+            ]
+        );
+        event(
+            &mut keyboard,
+            None,
+            true,
+            [false, true, false, false],
+            &settings,
+        );
+        assert_eq!(paste(&keyboard), [(118, true), (118, false)]);
+        event(
+            &mut keyboard,
+            Some(u32::from(b'a')),
+            true,
+            [false, true, false, false],
+            &settings,
+        );
+        assert!(paste(&keyboard).is_empty());
     }
 
     #[test]

@@ -27,7 +27,7 @@ Extended Clipboard extension. Text is limited to 1 MiB; images, files, rich text
 embedded NULs, and unsupported formats are not transferred.
 
 VNC clipboard and desktop traffic are not encrypted. Use a trusted network or VPN.
-Use the toolbar clipboard buttons for encrypted Unicode clipboard access when the Mac does not offer
+Use the toolbar clipboard buttons for encrypted SSH clipboard access when the Mac does not offer
 the UTF-8 VNC extension.
 
 ## SSH setup and identity
@@ -41,8 +41,8 @@ The clipboard buttons open **Clipboard** for authentication when needed. The hos
 Mac; the default SSH port is 22. Enter the Mac account login or choose its saved
 login. A separate classic VNC password is not an SSH account password.
 
-Both panels share one SSH connection. Clipboard keeps **Copy Mac text** and
-**Send Windows text**, login, and host-key approval in place; it never redirects
+Both panels share one SSH connection. Clipboard keeps **Copy Mac** and
+**Send Windows**, login, and host-key approval in place; it never redirects
 to Files. Files contains the browser and transfer controls. Closing a panel
 keeps an established SSH session open, so switching panels does not reconnect.
 
@@ -111,36 +111,39 @@ signed checksum or an APFS snapshot. Avoid transferring a file while another
 application is modifying it. A trusted host key authenticates the server; it
 does not prove that the server or its filesystem is uncompromised.
 
-## Encrypted Unicode clipboard
+## Encrypted SSH clipboard
 
 **Automatically connect clipboard SSH** starts the shared SSH connection when
-you connect with a Mac account. **Automatically sync clipboard contents** watches
-the active Mac for new plain text and sends changed Windows text when MacCanvas
-regains focus. Both options are in **Settings** and default to on. Starting
-sync establishes a baseline on both sides so an old clipboard is not imported.
-When Windows has a newer copy, it takes priority over a pending Mac read.
+you connect with a Mac account. **Automatically sync clipboard contents**
+tracks the Mac you are viewing and sends a new local copy when MacCanvas
+regains focus. The first connection establishes a baseline. Copy or Cut in
+the remote view triggers an early check so you can paste in a local app sooner.
 
-**Copy Mac** and **Send Windows** remain available for manual transfers. If SSH
-is disconnected, these buttons open the login panel. Classic VNC password
-sessions need a separate Mac account login there. Manual SSH connections also
-support automatic sync when it is enabled.
-Use the same Mac account as the shared desktop. macOS may restrict pasteboard
-access when that account has no usable logged-in desktop session.
+Switching Macs checks the outgoing Mac for a last-minute copy. MacCanvas
+updates its local clipboard and sends the contents to the selected Mac when
+SSH is ready. A newer local copy takes priority over a pending remote read.
+If you press Paste during a transfer, MacCanvas waits for the send to finish
+while the remote view stays focused.
+Both settings are on by default. You can also transfer once with **Copy Mac**
+or **Send Windows**.
 
-MacCanvas invokes clipboard helpers through the encrypted SSH session. They use
-Apple's built-in JavaScript for Automation and AppKit `NSPasteboardTypeString`.
-Text travels through standard input/output, never through an interpolated shell
-command, argument, temporary helper file, or audit record. This preserves literal
-RTF/PostScript-looking text instead of treating it as rich clipboard content.
-No general-purpose remote-command interface is exposed.
+| Format | SSH clipboard support |
+| --- | --- |
+| Plain text | Unicode, up to 1 MiB |
+| Formatted text | HTML and RTF, including a plain-text fallback when the source app provides one |
+| Images | PNG, including macOS TIFF images and Windows clipboard bitmaps converted to PNG |
+| Files and folders | Use the **Files** panel for supported file transfers |
 
-SSH and VNC use the same Windows Hello preference for saved passwords.
-Clipboard audit events contain direction, encoding, byte counts, and outcomes.
-Helper failures also report an allowlisted operation stage, error category and
-numeric code, and whether SSH matches a logged-in console desktop account.
-These distinguish missing plain text from helper errors without assuming a
-macOS permission restriction. Raw helper output and clipboard text are never
-displayed as diagnostics or written to the audit log.
+The combined clipboard representations are limited to 16 MiB and bitmap images
+to 32 megapixels. VNC clipboard sharing remains available for plain text.
+
+Enable **Remote Login** and use the same Mac account as the shared desktop.
+Classic VNC password sessions need a separate SSH login. macOS pasteboard
+access depends on the logged-in desktop session and its permissions.
+
+Clipboard data travels through SSH standard input and output. Audit events
+include direction, byte counts, and outcomes. Helper diagnostics report
+allowlisted stages and categories without including clipboard contents.
 
 ## Protocol references
 

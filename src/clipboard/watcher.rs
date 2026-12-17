@@ -25,6 +25,10 @@ impl Watcher {
         self.sent = Some(sequence);
     }
 
+    pub fn received(&mut self, sequence: u32) {
+        self.remote = Some(sequence);
+    }
+
     pub fn receive_if_current(
         &mut self,
         owner: isize,

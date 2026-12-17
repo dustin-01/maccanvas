@@ -243,7 +243,7 @@ public static class MacCanvasOwnedDialogInput {
             } while ($dialog -ne [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
             if ($dialog -ne [IntPtr]::Zero) { throw 'The owned file picker did not close.' }
         }
-        (Find-FixtureElement 'Copy Mac text to Windows clipboard' ([Windows.Automation.ControlType]::Button)).
+        (Find-FixtureElement 'Copy Mac content to Windows clipboard' ([Windows.Automation.ControlType]::Button)).
             GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
         $null = Find-FixtureElement 'Clipboard' ([Windows.Automation.ControlType]::Text)
         Assert-FixtureElementAbsent 'Mac folder'
@@ -263,10 +263,10 @@ public static class MacCanvasOwnedDialogInput {
         Assert-FixtureElementAbsent 'Mac folder'
         (Find-FixtureElement 'Trust key & continue' ([Windows.Automation.ControlType]::Button)).
             GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-        $null = Find-FixtureElement 'Mac plain text is now on the Windows clipboard.' ([Windows.Automation.ControlType]::Text)
+        $null = Find-FixtureElement 'Mac content is now on the local clipboard.' ([Windows.Automation.ControlType]::Text)
         Assert-FixtureElementAbsent 'Clipboard'
         Assert-FixtureElementAbsent 'Connect securely'
-        foreach ($name in @('Copy Mac text to Windows clipboard', 'Send Windows text to Mac clipboard')) {
+        foreach ($name in @('Copy Mac content to Windows clipboard', 'Send Windows content to Mac clipboard')) {
             if (-not (Find-FixtureElement $name ([Windows.Automation.ControlType]::Button)).Current.IsEnabled) {
                 throw 'Direct clipboard controls did not become available after SSH authentication.'
             }
@@ -275,8 +275,8 @@ public static class MacCanvasOwnedDialogInput {
             GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
         $null = Find-FixtureElement 'Files' ([Windows.Automation.ControlType]::Text)
         $null = Find-FixtureElement 'Receive source.txt' ([Windows.Automation.ControlType]::Button)
-        Assert-FixtureElementAbsent 'Copy Mac text'
-        Assert-FixtureElementAbsent 'Send Windows text'
+        Assert-FixtureElementAbsent 'Copy remote clipboard contents'
+        Assert-FixtureElementAbsent 'Send local clipboard contents'
         $folder = Find-FixtureElement 'Mac folder Desktop' ([Windows.Automation.ControlType]::Group)
         $open = Find-FixtureElement 'Open Desktop' ([Windows.Automation.ControlType]::Button)
         $rowBounds = $folder.Current.BoundingRectangle
@@ -308,13 +308,13 @@ public static class MacCanvasOwnedDialogInput {
         Cancel-OwnedPicker 'Receive source.txt' 'Receive a new file - existing files are not replaced'
         (Find-FixtureElement 'Done' ([Windows.Automation.ControlType]::Button)).
             GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-        (Find-FixtureElement 'Copy Mac text to Windows clipboard' ([Windows.Automation.ControlType]::Button)).
+        (Find-FixtureElement 'Copy Mac content to Windows clipboard' ([Windows.Automation.ControlType]::Button)).
             GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-        $null = Find-FixtureElement 'Mac plain text is now on the Windows clipboard.' ([Windows.Automation.ControlType]::Text)
+        $null = Find-FixtureElement 'Mac content is now on the local clipboard.' ([Windows.Automation.ControlType]::Text)
         Assert-FixtureElementAbsent 'Clipboard'
         Assert-FixtureElementAbsent 'Connect securely'
         Assert-FixtureElementAbsent 'Mac folder'
-        foreach ($name in @('Copy Mac text to Windows clipboard', 'Send Windows text to Mac clipboard')) {
+        foreach ($name in @('Copy Mac content to Windows clipboard', 'Send Windows content to Mac clipboard')) {
             if (-not (Find-FixtureElement $name ([Windows.Automation.ControlType]::Button)).Current.IsEnabled) {
                 throw 'Toolbar clipboard actions did not reuse the connected SSH session.'
             }
@@ -346,19 +346,19 @@ public static class MacCanvasOwnedDialogInput {
             GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
         Assert-FixtureElementAbsent 'Clipboard sharing'
         $filesBounds = (Find-FixtureElement 'File transfer' ([Windows.Automation.ControlType]::Button)).Current.BoundingRectangle
-        foreach ($name in @('Copy Mac text to Windows clipboard', 'Send Windows text to Mac clipboard')) {
+        foreach ($name in @('Copy Mac content to Windows clipboard', 'Send Windows content to Mac clipboard')) {
             $bounds = (Find-FixtureElement $name ([Windows.Automation.ControlType]::Button)).Current.BoundingRectangle
             if ([Math]::Abs(($bounds.Y + $bounds.Height / 2) - ($filesBounds.Y + $filesBounds.Height / 2)) -gt 2) {
                 throw 'Clipboard buttons must share the main toolbar row.'
             }
         }
-        (Find-FixtureElement 'Copy Mac text to Windows clipboard' ([Windows.Automation.ControlType]::Button)).
+        (Find-FixtureElement 'Copy Mac content to Windows clipboard' ([Windows.Automation.ControlType]::Button)).
             GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
         $null = Find-FixtureElement 'Share plain-text clipboard over VNC' ([Windows.Automation.ControlType]::CheckBox)
         $null = Find-FixtureElement 'Encrypted SSH clipboard' ([Windows.Automation.ControlType]::Text)
         $null = Find-FixtureElement 'SSH port' ([Windows.Automation.ControlType]::Edit)
         Assert-FixtureElementAbsent 'Mac folder'
-        foreach ($name in @('Copy Mac text', 'Send Windows text')) {
+        foreach ($name in @('Copy remote clipboard contents', 'Send local clipboard contents')) {
             if ((Find-FixtureElement $name ([Windows.Automation.ControlType]::Button)).Current.IsEnabled) {
                 throw 'SSH clipboard actions must wait for an authenticated SSH connection.'
             }
@@ -368,8 +368,8 @@ public static class MacCanvasOwnedDialogInput {
         (Find-FixtureElement 'File transfer' ([Windows.Automation.ControlType]::Button)).
             GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
         $null = Find-FixtureElement 'Files' ([Windows.Automation.ControlType]::Text)
-        Assert-FixtureElementAbsent 'Copy Mac text'
-        Assert-FixtureElementAbsent 'Send Windows text'
+        Assert-FixtureElementAbsent 'Copy remote clipboard contents'
+        Assert-FixtureElementAbsent 'Send local clipboard contents'
         $null = Find-FixtureElement 'SSH port' ([Windows.Automation.ControlType]::Edit)
         $password = Find-FixtureElement 'SSH Mac password' ([Windows.Automation.ControlType]::Edit)
         if (-not $password.Current.IsPassword) { throw 'Manual SSH password field is not protected.' }

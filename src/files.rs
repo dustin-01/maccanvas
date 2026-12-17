@@ -43,70 +43,153 @@ const MAX_FILE: u64 = 1024 * 1024 * 1024 * 1024;
 const MAX_ENTRIES: usize = 2048;
 const MAX_PATH: usize = 4096;
 
-const READ_CLIPBOARD: &str = r#"/usr/bin/osascript -l JavaScript -e '
-var stage = "load_foundation", reason = null, desktop = null, sameAccount = null;
-try {
-    ObjC.import("Foundation");
-    try {
-        var attributes = $.NSFileManager.defaultManager.attributesOfItemAtPathError("/dev/console", null);
-        var owner = ObjC.unwrap(attributes.objectForKey($.NSFileOwnerAccountName));
-        desktop = !!owner && owner !== "root" && owner !== "loginwindow" && owner !== "_mbsetupuser";
-        sameAccount = desktop ? owner === ObjC.unwrap($.NSUserName()) : null;
-    } catch (ignored) {}
-    stage = "load_appkit"; ObjC.import("AppKit");
-    stage = "open_pasteboard"; var pasteboard = $.NSPasteboard.generalPasteboard;
-    stage = "read_plain_text"; var text = pasteboard.stringForType($.NSPasteboardTypeString);
-    stage = "check_plain_text";
-    if (text.isNil()) { reason = "no_plain_text"; throw Error("No plain text is available"); }
-    stage = "encode_plain_text"; var data = text.dataUsingEncoding($.NSUTF8StringEncoding);
-    stage = "write_output"; $.NSFileHandle.fileHandleWithStandardOutput.writeData(data);
-} catch (error) {
-    if (!reason) {
-        reason = error.name === "TypeError" ? "type_error" : error.name === "ReferenceError" ? "reference_error" : error.name === "SyntaxError" ? "syntax_error" : "helper_exception";
-    }
-    var code = typeof error.errorNumber === "number" ? error.errorNumber : typeof error.number === "number" ? error.number : null;
-    throw Error("MACCANVAS_CLIPBOARD_DIAGNOSTIC=" + JSON.stringify({version:1, stage:stage, reason:reason, error_code:code, desktop_session:desktop, same_desktop_account:sameAccount}));
-}'"#;
-// Emit a revision line on every check. Only fetch text for a new revision.
-const POLL_CLIPBOARD: &str = r#"/usr/bin/osascript -l JavaScript -e '
+const MAC_CLIPBOARD: &str = r#"/usr/bin/osascript -l JavaScript -e '
 function run(args) {
-    ObjC.import("AppKit");
-    var board = $.NSPasteboard.generalPasteboard;
-    var revision = String(board.changeCount);
-    var out = $.NSFileHandle.fileHandleWithStandardOutput;
-    var text = null;
-    if (args[0] !== "baseline" && args[0] !== revision) {
-        text = board.stringForType($.NSPasteboardTypeString);
-    }
-    var hasText = text !== null && !text.isNil();
-    out.writeData($(revision + (hasText ? ":text" : "") + "\n").dataUsingEncoding($.NSUTF8StringEncoding));
-    if (hasText) { out.writeData(text.dataUsingEncoding($.NSUTF8StringEncoding)); }
-}'"#;
-
-const WRITE_CLIPBOARD: &str = r#"/usr/bin/osascript -l JavaScript -e '
-var stage = "load_foundation", reason = null, desktop = null, sameAccount = null;
-try {
-    ObjC.import("Foundation");
+    var stage = "load_foundation", reason = null, desktop = null, sameAccount = null;
+    var mode = args[0];
     try {
-        var attributes = $.NSFileManager.defaultManager.attributesOfItemAtPathError("/dev/console", null);
-        var owner = ObjC.unwrap(attributes.objectForKey($.NSFileOwnerAccountName));
-        desktop = !!owner && owner !== "root" && owner !== "loginwindow" && owner !== "_mbsetupuser";
-        sameAccount = desktop ? owner === ObjC.unwrap($.NSUserName()) : null;
-    } catch (ignored) {}
-    stage = "load_appkit"; ObjC.import("AppKit");
-    stage = "read_input"; var data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
-    stage = "decode_input"; var text = $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding);
-    if (text.isNil()) { reason = "invalid_utf8"; throw Error("Invalid UTF-8 input"); }
-    stage = "open_pasteboard"; var pasteboard = $.NSPasteboard.generalPasteboard;
-    stage = "clear_pasteboard"; pasteboard.clearContents;
-    stage = "write_plain_text";
-    if (!pasteboard.setStringForType(text, $.NSPasteboardTypeString)) { reason = "write_rejected"; throw Error("Cannot set plain text"); }
-} catch (error) {
-    if (!reason) {
-        reason = error.name === "TypeError" ? "type_error" : error.name === "ReferenceError" ? "reference_error" : error.name === "SyntaxError" ? "syntax_error" : "helper_exception";
+        ObjC.import("Foundation");
+        if (mode === "all" || mode === "write") {
+            try {
+                var attributes = $.NSFileManager.defaultManager.attributesOfItemAtPathError("/dev/console", null);
+                var owner = ObjC.unwrap(attributes.objectForKey($.NSFileOwnerAccountName));
+                desktop = !!owner && owner !== "root" && owner !== "loginwindow" && owner !== "_mbsetupuser";
+                sameAccount = desktop ? owner === ObjC.unwrap($.NSUserName()) : null;
+            } catch (ignored) {}
+        }
+        stage = "load_appkit"; ObjC.import("AppKit");
+        stage = "open_pasteboard";
+        var board = $.NSPasteboard.generalPasteboard;
+        var types = { T: $.NSPasteboardTypeString, H: $.NSPasteboardTypeHTML,
+                      R: $.NSPasteboardTypeRTF, P: $.NSPasteboardTypePNG };
+        var limit = 16 * 1024 * 1024;
+        var out = $.NSFileHandle.fileHandleWithStandardOutput;
+        var revision = String(board.changeCount);
+        if (mode === "write") {
+            stage = "read_input";
+            var stdin = $.NSFileHandle.fileHandleWithStandardInput;
+            var wire = $.NSMutableData.alloc.init;
+            while (true) {
+                var chunk = stdin.availableData;
+                if (!chunk.length) break;
+                if (wire.length + chunk.length > limit + 42) {
+                    reason = "payload_too_large"; throw Error("Clipboard input exceeds the size limit");
+                }
+                wire.appendData(chunk);
+            }
+            stage = "decode_input";
+            // Only bridge the small ASCII headers to JavaScript. Keep the
+            // representations in Foundation, including embedded binary bytes.
+            var offset = 0;
+            function take(length) {
+                if (length > wire.length - offset) {
+                    reason = "incomplete_input"; throw Error("Incomplete clipboard input");
+                }
+                var data = wire.subdataWithRange($.NSRangeFromString("{" + offset + "," + length + "}"));
+                offset += length;
+                return data;
+            }
+            function header(length) {
+                var value = $.NSString.alloc.initWithDataEncoding(take(length), $.NSASCIIStringEncoding);
+                return value.isNil() ? "" : ObjC.unwrap(value);
+            }
+            var count = header(2);
+            if (!/^[1-4]\n$/.test(count)) {
+                reason = "invalid_payload"; throw Error("Invalid clipboard input");
+            }
+            var seen = {}, total = 0, representations = [];
+            for (var i = 0; i < Number(count); ++i) {
+                var line = header(10);
+                var kind = line.charAt(0);
+                if (!/^[THRP][0-9]{8}\n$/.test(line) || seen[kind]) {
+                    reason = "invalid_payload"; throw Error("Invalid clipboard representation");
+                }
+                seen[kind] = true;
+                var length = Number(line.slice(1, 9));
+                total += length;
+                if (total > limit || (kind === "T" && length > 1024 * 1024)) {
+                    reason = "payload_too_large"; throw Error("Clipboard limit exceeded");
+                }
+                var data = take(length);
+                if (kind === "T") {
+                    data = $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding);
+                    if (data.isNil()) { reason = "invalid_utf8"; throw Error("Invalid UTF-8 input"); }
+                }
+                representations.push([kind, data]);
+            }
+            if (offset !== wire.length) {
+                reason = "invalid_payload"; throw Error("Unexpected trailing clipboard input");
+            }
+            stage = "build_item";
+            var item = $.NSPasteboardItem.alloc.init;
+            representations.forEach(function (part) {
+                var kind = part[0];
+                var added = kind === "T" ? item.setStringForType(part[1], types[kind]) :
+                    item.setDataForType(part[1], types[kind]);
+                if (!added) {
+                    reason = "write_rejected"; throw Error("Pasteboard item rejected a representation");
+                }
+            });
+            stage = "clear_pasteboard";
+            board.clearContents;
+            stage = "write_item";
+            if (!board.writeObjects($.NSArray.arrayWithObject(item))) {
+                reason = "write_rejected"; throw Error("Pasteboard rejected the item");
+            }
+            revision = String(board.changeCount);
+        }
+        var parts = [];
+        var boardTypes = board.types;
+        if (mode !== "write" && mode !== "baseline" && mode !== revision &&
+            (boardTypes.isNil() || (!boardTypes.containsObject($.NSPasteboardTypeFileURL) &&
+                                   !boardTypes.containsObject("NSFilenamesPboardType")))) {
+            stage = "read_plain_text";
+            var total = 0;
+            Object.keys(types).forEach(function (kind) {
+                var data;
+                if (kind === "T") {
+                    var text = board.stringForType(types[kind]);
+                    if (text.isNil()) return;
+                    data = text.dataUsingEncoding($.NSUTF8StringEncoding);
+                    if (data.length > 1024 * 1024) return;
+                } else {
+                    data = board.dataForType(types[kind]);
+                    if (kind === "P" && data.isNil()) {
+                        var tiff = board.dataForType($.NSPasteboardTypeTIFF);
+                        if (!tiff.isNil() && tiff.length <= 128 * 1024 * 1024) {
+                            var bitmap = $.NSBitmapImageRep.imageRepWithData(tiff);
+                            if (!bitmap.isNil() && bitmap.pixelsWide * bitmap.pixelsHigh <= 32 * 1024 * 1024) {
+                                // NSBitmapImageFileTypePNG = 4.
+                                data = bitmap.representationUsingTypeProperties(4, $.NSDictionary.dictionary);
+                            }
+                        }
+                    }
+                    if (data.isNil() || !data.length) return;
+                }
+                if (total + data.length > limit) return;
+                total += data.length;
+                parts.push([kind, data]);
+            });
+            if (revision !== String(board.changeCount)) parts = [];
+        }
+        if (mode === "all" && !parts.length && args[1] === "manual") {
+            stage = "check_plain_text"; reason = "no_plain_text"; throw Error("No supported content");
+        }
+        stage = "write_output";
+        out.writeData($(revision + "\n").dataUsingEncoding($.NSUTF8StringEncoding));
+        parts.forEach(function (part) {
+            var data = part[1];
+            var header = part[0] + ("00000000" + String(data.length)).slice(-8) + "\n";
+            out.writeData($(header).dataUsingEncoding($.NSUTF8StringEncoding));
+            out.writeData(data);
+        });
+    } catch (error) {
+        if (!reason) {
+            reason = error.name === "TypeError" ? "type_error" : error.name === "ReferenceError" ? "reference_error" : error.name === "SyntaxError" ? "syntax_error" : "helper_exception";
+        }
+        var code = typeof error.errorNumber === "number" ? error.errorNumber : typeof error.number === "number" ? error.number : null;
+        throw Error("MACCANVAS_CLIPBOARD_DIAGNOSTIC=" + JSON.stringify({version:1, stage:stage, reason:reason, error_code:code, desktop_session:desktop, same_desktop_account:sameAccount}));
     }
-    var code = typeof error.errorNumber === "number" ? error.errorNumber : typeof error.number === "number" ? error.number : null;
-    throw Error("MACCANVAS_CLIPBOARD_DIAGNOSTIC=" + JSON.stringify({version:1, stage:stage, reason:reason, error_code:code, desktop_session:desktop, same_desktop_account:sameAccount}));
 }'"#;
 
 #[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
@@ -121,8 +204,10 @@ enum ClipboardStage {
     WriteOutput,
     ReadInput,
     DecodeInput,
+    BuildItem,
     ClearPasteboard,
     WritePlainText,
+    WriteItem,
 }
 
 #[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
@@ -130,6 +215,9 @@ enum ClipboardStage {
 enum ClipboardReason {
     NoPlainText,
     InvalidUtf8,
+    InvalidPayload,
+    IncompleteInput,
+    PayloadTooLarge,
     WriteRejected,
     TypeError,
     ReferenceError,
@@ -164,10 +252,17 @@ impl ClipboardDiagnostic {
     fn message(&self) -> String {
         let detail = match self.reason {
             ClipboardReason::NoPlainText => {
-                "The Mac clipboard has no plain text. Copy some text on the Mac and retry."
+                "The Mac clipboard has no supported content. Copy text, formatted text, or an image and retry."
             }
             ClipboardReason::InvalidUtf8 => "The Mac clipboard helper rejected its UTF-8 input.",
-            ClipboardReason::WriteRejected => "The Mac pasteboard rejected the text write.",
+            ClipboardReason::InvalidPayload => "The Mac received malformed clipboard data.",
+            ClipboardReason::IncompleteInput => {
+                "The clipboard transfer ended early. Try sending it again."
+            }
+            ClipboardReason::PayloadTooLarge => {
+                "Clipboard transfers are limited to 1 MiB of plain text and 16 MiB overall."
+            }
+            ClipboardReason::WriteRejected => "The Mac pasteboard rejected the clipboard write.",
             ClipboardReason::TypeError => {
                 "The Mac clipboard helper encountered a JavaScript type error."
             }
@@ -252,11 +347,14 @@ pub enum Event {
     Completed {
         description: String,
     },
-    Clipboard(Zeroizing<String>),
-    ClipboardSent(u32),
+    Clipboard(clipboard::Payload),
+    ClipboardSent {
+        sequence: u32,
+        revision: u64,
+    },
     ClipboardPoll {
         id: Uuid,
-        result: Result<(u64, Option<Zeroizing<String>>)>,
+        result: Result<clipboard::Snapshot>,
     },
     Failed(String),
     DirectoryFailed {
@@ -282,8 +380,12 @@ pub enum Command {
         id: Uuid,
         previous: Option<u64>,
     },
+    ReadClipboardForSwitch {
+        previous: Option<u64>,
+        reply: oneshot::Sender<Result<clipboard::Snapshot>>,
+    },
     SendClipboard {
-        text: Zeroizing<String>,
+        payload: clipboard::Payload,
         sequence: u32,
     },
 }
@@ -308,13 +410,14 @@ impl Command {
                 valid_path(remote)?;
                 json!({"operation.name":"file_download","file.source.path":remote,"file.destination.path":local})
             }
-            Self::PollClipboard { .. } => json!({"operation.name":"clipboard_poll"}),
+            Self::PollClipboard { .. } | Self::ReadClipboardForSwitch { .. } => {
+                json!({"operation.name":"clipboard_poll"})
+            }
             Self::CopyClipboard => {
                 json!({"operation.name":"clipboard_copy","clipboard.direction":"mac_to_windows"})
             }
-            Self::SendClipboard { text, .. } => {
-                clipboard::validate(text, true)?;
-                json!({"operation.name":"clipboard_send","clipboard.direction":"windows_to_mac","clipboard.text_bytes":text.len()})
+            Self::SendClipboard { payload, .. } => {
+                json!({"operation.name":"clipboard_send","clipboard.direction":"windows_to_mac","bytes":payload.len()})
             }
         })
     }
@@ -709,11 +812,16 @@ async fn run(
         };
         if let Command::PollClipboard { id, previous } = command {
             let revision = previous.map_or_else(|| "baseline".into(), |value| value.to_string());
-            let helper = format!("{POLL_CLIPBOARD} {revision}");
-            let result = mac_clipboard(&ssh, None, Some(&helper), control, &request.audit)
-                .await
-                .and_then(|output| parse_clipboard_poll(&output));
+            let result = mac_clipboard(&ssh, &revision, None, false, control, &request.audit).await;
             emit(events, Event::ClipboardPoll { id, result })?;
+            continue;
+        }
+        if let Command::ReadClipboardForSwitch { previous, reply } = command {
+            if !reply.is_closed() {
+                let mode = previous.map_or_else(|| "all".into(), |value| value.to_string());
+                let result = mac_clipboard(&ssh, &mode, None, false, control, &request.audit).await;
+                let _ = reply.send(result);
+            }
             continue;
         }
         let browse_path = match &command {
@@ -755,14 +863,25 @@ async fn run(
                         )
                     })
             }
-            Command::PollClipboard { .. } => unreachable!("handled above"),
-            Command::CopyClipboard => mac_clipboard(&ssh, None, None, control, &operation)
-                .await
-                .and_then(|text| emit(events, Event::Clipboard(text))),
-            Command::SendClipboard { text, sequence } => {
-                mac_clipboard(&ssh, Some(text), None, control, &operation)
+            Command::PollClipboard { .. } | Command::ReadClipboardForSwitch { .. } => {
+                unreachable!("handled above")
+            }
+            Command::CopyClipboard => {
+                mac_clipboard(&ssh, "all manual", None, true, control, &operation)
                     .await
-                    .and_then(|_| emit(events, Event::ClipboardSent(sequence)))
+                    .and_then(|(_, payload)| {
+                        let payload = payload.ok_or_else(|| {
+                            Error::Clipboard("The Mac clipboard has no supported content".into())
+                        })?;
+                        emit(events, Event::Clipboard(payload))
+                    })
+            }
+            Command::SendClipboard { payload, sequence } => {
+                mac_clipboard(&ssh, "write", Some(payload), true, control, &operation)
+                    .await
+                    .and_then(|(revision, _)| {
+                        emit(events, Event::ClipboardSent { sequence, revision })
+                    })
             }
         };
         if let Err(error) = result {
@@ -1240,46 +1359,26 @@ async fn remote_hash(
     after_close(result, closed, scope)
 }
 
-fn parse_clipboard_poll(output: &str) -> Result<(u64, Option<Zeroizing<String>>)> {
-    let invalid = || Error::Clipboard("The Mac returned an invalid clipboard revision".into());
-    let (header, payload) = output.split_once('\n').ok_or_else(invalid)?;
-    let revision = header
-        .strip_suffix(":text")
-        .unwrap_or(header)
-        .parse()
-        .map_err(|_| invalid())?;
-    if header.ends_with(":text") {
-        clipboard::validate(payload, true)?;
-        Ok((
-            revision,
-            Some(Zeroizing::new(clipboard::normalize(payload))),
-        ))
-    } else if payload.is_empty() {
-        Ok((revision, None))
-    } else {
-        Err(invalid())
-    }
-}
-
 async fn mac_clipboard(
     ssh: &client::Handle<HostVerifier>,
-    input: Option<Zeroizing<String>>,
-    poll_helper: Option<&str>,
+    mode: &str,
+    input: Option<clipboard::Payload>,
+    audit_operation: bool,
     control: &Control,
     scope: &Scope,
-) -> Result<Zeroizing<String>> {
+) -> Result<clipboard::Snapshot> {
     control.check()?;
     let sending = input.is_some();
-    if let Some(text) = &input {
-        clipboard::validate(text, true)?;
-    }
-    if poll_helper.is_none() {
-        scope.critical("ssh.clipboard.requested",Level::Info,json!({"clipboard.direction":if sending { "windows_to_mac" } else { "mac_to_windows" },"clipboard.encoding":"utf8","network.encrypted":true}))?;
+    if audit_operation {
+        scope.critical("ssh.clipboard.requested",Level::Info,json!({"clipboard.direction":if sending { "windows_to_mac" } else { "mac_to_windows" },"network.encrypted":true}))?;
     }
     let mut channel = ssh.channel_open_session().await?;
     let result = tokio::time::timeout(Duration::from_secs(20),async {
-        channel.exec(true,poll_helper.unwrap_or(if sending { WRITE_CLIPBOARD } else { READ_CLIPBOARD })).await?;
-        if let Some(text) = &input { channel.data(text.as_bytes()).await?; }
+        channel.exec(true, format!("{MAC_CLIPBOARD} {mode}")).await?;
+        if let Some(payload) = &input {
+            let wire = payload.encode_write();
+            channel.data(wire.as_slice()).await?;
+        }
         channel.eof().await?;
         let mut output = Zeroizing::new(Vec::new());
         let mut status = None;
@@ -1288,7 +1387,7 @@ async fn mac_clipboard(
             control.check()?;
             match message {
                 ChannelMsg::Data { data } => {
-                    if output.len().saturating_add(data.len()) > clipboard::MAX_TEXT + if poll_helper.is_some() { 32 } else { 0 } { return Err(Error::Transfer("Mac clipboard output exceeds 1 MiB".into())); }
+                    if output.len().saturating_add(data.len()) > clipboard::MAX_CLIPBOARD + 64 { return Err(Error::Transfer("Mac clipboard output exceeds the size limit".into())); }
                     output.extend_from_slice(&data);
                 }
                 ChannelMsg::ExtendedData { data,.. } => {
@@ -1321,17 +1420,16 @@ async fn mac_clipboard(
             let exit = status.map_or_else(|| "not reported".into(), |value| value.to_string());
             return Err(Error::Clipboard(format!("Mac clipboard helper failed (exit {exit}). {detail}")));
         }
-        let output = Zeroizing::new(std::str::from_utf8(&output).map_err(|_| Error::Transfer("The Mac clipboard did not return valid UTF-8".into()))?.to_owned());
-        if poll_helper.is_none() {
-        clipboard::validate(&output,true)?;
-        scope.critical("ssh.clipboard.completed",Level::Info,json!({
-            "clipboard.direction":if sending { "windows_to_mac" } else { "mac_to_windows" },
-            "clipboard.text_bytes":input.as_ref().map_or(output.len(),|text| text.len()),"clipboard.encoding":"utf8",
-            "clipboard.helper.diagnostic_bytes":stderr.len(),"event.outcome":"success",
-        }))?;
+        let snapshot = clipboard::parse_snapshot(&output)?;
+        if audit_operation {
+            scope.critical("ssh.clipboard.completed",Level::Info,json!({
+                "clipboard.direction":if sending { "windows_to_mac" } else { "mac_to_windows" },
+                "bytes":input.as_ref().or(snapshot.1.as_ref()).map_or(0, clipboard::Payload::len),
+                "clipboard.helper.diagnostic_bytes":stderr.len(),"event.outcome":"success",
+            }))?;
         }
-        Ok(output)
-    }).await.map_err(|_| Error::Transfer("The Mac clipboard helper timed out".into()))?;
+        Ok(snapshot)
+    }).await.unwrap_or_else(|_| Err(Error::Transfer("The Mac clipboard helper timed out".into())));
     let closed = channel.close().await.map_err(Error::from);
     match result {
         Ok(output) => {
@@ -1381,17 +1479,19 @@ mod tests {
     }
 
     #[test]
-    fn clipboard_commands_are_fixed_and_use_only_plain_text_pasteboard_apis() {
-        assert!(READ_CLIPBOARD.contains("NSPasteboardTypeString"));
-        assert!(WRITE_CLIPBOARD.contains("setStringForType"));
-        assert!(!WRITE_CLIPBOARD.contains("eval("));
-        assert!(!READ_CLIPBOARD.contains("pbpaste"));
+    fn clipboard_commands_use_typed_pasteboard_data_without_evaluating_it() {
+        assert!(MAC_CLIPBOARD.contains("NSPasteboardTypeString"));
+        assert!(MAC_CLIPBOARD.contains("setStringForType"));
+        assert!(MAC_CLIPBOARD.contains("setDataForType"));
+        assert!(MAC_CLIPBOARD.contains("stdin.availableData"));
+        assert!(!MAC_CLIPBOARD.contains("Base64"));
+        assert!(!MAC_CLIPBOARD.contains("eval("));
     }
 
     #[test]
     fn clipboard_diagnostics_distinguish_empty_text_from_helper_errors() {
         let no_text = ClipboardDiagnostic::parse(br#"MACCANVAS_CLIPBOARD_DIAGNOSTIC={"version":1,"stage":"check_plain_text","reason":"no_plain_text","error_code":null,"desktop_session":true,"same_desktop_account":true}"#).unwrap();
-        assert!(no_text.message().contains("has no plain text"));
+        assert!(no_text.message().contains("has no supported content"));
         assert!(no_text.message().contains("SSH matches"));
         let type_error = ClipboardDiagnostic::parse(br#"MACCANVAS_CLIPBOARD_DIAGNOSTIC={"version":1,"stage":"check_plain_text","reason":"type_error","error_code":-2700,"desktop_session":true,"same_desktop_account":false}"#).unwrap();
         assert!(type_error.message().contains("JavaScript type error"));

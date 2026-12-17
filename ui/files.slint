@@ -81,11 +81,11 @@ export component SshSharingOverlay inherits Rectangle {
                     if root.vnc-available : Text { text: "VNC clipboard traffic is not encrypted. Use a VPN. Files, images, and rich text are not shared."; color: GlassTheme.muted; wrap: word-wrap; font-size: 12px; }
                     Text { text: "Encrypted SSH clipboard"; color: GlassTheme.ink; font-size: 16px; font-weight: 600; }
                     HorizontalLayout {
-                        Button { text: "Copy Mac text"; enabled: root.connected && !root.busy; clicked => { root.copy-text(); } }
-                        Button { text: root.mac-client ? "Send local text" : "Send Windows text"; enabled: root.connected && !root.busy; clicked => { root.send-text(); } }
+                        Button { text: "Copy Mac"; accessible-label: "Copy remote clipboard contents"; enabled: root.connected && !root.busy; clicked => { root.copy-text(); } }
+                        Button { text: root.mac-client ? "Send local" : "Send Windows"; accessible-label: "Send local clipboard contents"; enabled: root.connected && !root.busy; clicked => { root.send-text(); } }
                     }
                     if root.connected : Button { text: "Disconnect SSH"; enabled: !root.busy; clicked => { root.disconnect(); } }
-                    Text { text: "Unicode clipboard uses this SSH account's logged-in Mac desktop. No images, rich text, or clipboard contents are logged."; color: GlassTheme.muted; wrap: word-wrap; font-size: 11px; }
+                    Text { text: "Share text, formatted text, and images with this SSH account's logged-in Mac desktop. Use Files for copied files."; color: GlassTheme.muted; wrap: word-wrap; font-size: 11px; }
                 }
                 if root.key-pending : GlassPanel {
                     radius: 16px;

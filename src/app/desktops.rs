@@ -269,6 +269,7 @@ pub fn activate(app: &App, state: &Rc<RefCell<State>>, id: Uuid) -> Result<()> {
         // Prepare the destination before changing which session receives input.
         state.background[index].receive_frame(software)?;
         state.release()?;
+        let handoff = files_ui::begin_clipboard_switch(app, &mut state);
         if let Some(session) = &state.active.session {
             if !session.uses_hevc() && !session.is_closed() {
                 session.share_clipboard(false)?;
@@ -303,6 +304,10 @@ pub fn activate(app: &App, state: &Rc<RefCell<State>>, id: Uuid) -> Result<()> {
         app.set_previous_screen_height(app.get_draw_height());
         let next = state.background.remove(index);
         let old = std::mem::replace(&mut state.active, next);
+        state.active.files.handoff = handoff;
+        if state.active.files.handoff.is_none() && old.id().is_none() {
+            files_ui::refresh_clipboard(&mut state.active.files);
+        }
         if old.id().is_some() {
             state.background.push(old);
         }

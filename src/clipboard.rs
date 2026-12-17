@@ -1,6 +1,9 @@
 #[cfg_attr(target_os = "macos", path = "clipboard/macos.rs")]
 pub mod native;
+mod payload;
 mod watcher;
+
+pub use payload::{Format, MAX_CLIPBOARD, Payload, Snapshot, parse_snapshot};
 
 use std::io::{Read, Write};
 

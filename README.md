@@ -24,7 +24,7 @@ A lightweight viewer for macOS Screen Sharing, with Windows and macOS clients.
 - **Familiar controls:** mouse, keyboard, Windows-sensitive scrolling, full screen, and optional Ctrl-to-Command shortcuts.
 - **Glass-inspired appearance:** black/charcoal in dark mode, Apple-style whites and grays in light mode, and system-blue controls. Follows Windows appearance preferences.
 - **Easy updates:** checks the official release on launch and prompts before a verified, one-click update and restart.
-- **Clipboard and files:** opt-in VNC text sharing, encrypted Unicode clipboard, and verified SFTP file transfers.
+- **Clipboard and files:** encrypted text, rich text and image sharing, clipboard handoff between Macs, and verified SFTP file transfers.
 - **Local security audit:** structured JSONL evidence, process ancestry, connection history, and file-transfer receipts.
 
 ## Build on macOS
@@ -194,10 +194,11 @@ with a Mac account also starts SSH. Enable **Remote Login** on the Mac. A first
 connection asks you to verify its host key, and saved logins follow your Windows
 Hello preference. A classic VNC password requires a separate SSH account login.
 
-**Automatically sync clipboard contents** shares newly copied plain text with
-the Mac you are viewing. Copy on the Mac and paste in Windows, or copy in
-Windows, return to MacCanvas, and paste on the Mac. Both settings default to on.
-You can also use **Copy Mac** and **Send Windows** for a one-time transfer.
+**Automatically sync clipboard contents** shares text, formatted text, and
+images with the Mac you are viewing. Copy on one Mac and switch to another to
+carry the clipboard with you. You can also copy in a local app and return to
+MacCanvas to paste on the Mac. Both settings default to on. Use **Copy Mac**
+or **Send Windows** for a one-time transfer.
 
 With **Ctrl shortcuts act as Command** enabled, Ctrl+F, Ctrl+C, and Ctrl+V
 send the corresponding Mac Command shortcuts while the remote desktop is focused.
@@ -213,8 +214,8 @@ before trusting a new Mac. Saved Mac logins follow your Windows Hello preference
 
 Send or receive single files without overwriting existing files. Uploads are
 SHA-256 checked by reading them back before the final file is created.
-Folders, images/rich-text clipboard formats, and Apple's proprietary drag-and-drop
-transfer are not supported. [Setup and compatibility](docs/sharing.md).
+Finder and Explorer file copies use the **Files** panel for transfer.
+[Setup and compatibility](docs/sharing.md).
 
 ## Saved-login privacy
 

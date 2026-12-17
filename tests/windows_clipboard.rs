@@ -1,5 +1,5 @@
 #![cfg(windows)]
-use maccanvas::clipboard::native;
+use maccanvas::clipboard::{Format, Payload, native};
 use windows::{
     Win32::{
         System::{
@@ -17,6 +17,7 @@ use windows::{
     },
     core::{HSTRING, w},
 };
+use zeroize::Zeroizing;
 
 #[test]
 #[ignore = "Requires permission to create a private window station; CI runs this explicitly without touching an interactive user's clipboard"]
@@ -79,6 +80,24 @@ fn native_unicode_and_echo_prevention_use_a_private_station_not_the_users_clipbo
             let large = "\n".repeat(1024 * 1024 - 1);
             native::write(owner, &large).unwrap();
             assert_eq!(&*native::read(owner).unwrap().unwrap(), &large);
+
+            let revision = native::sequence();
+            let mut rich = Payload::default();
+            rich.insert(Format::Html, Zeroizing::new(b"<b>one</b>".to_vec()))
+                .unwrap();
+            rich.insert(Format::Rtf, Zeroizing::new(br"{\rtf1 one}".to_vec()))
+                .unwrap();
+            let applied = native::write_payload(owner, &rich, Some(revision))
+                .unwrap()
+                .unwrap();
+            let (observed, copied) = native::read_payload(owner).unwrap().unwrap();
+            assert_eq!(observed, applied);
+            assert!(copied == rich);
+            assert!(
+                native::write_payload(owner, &rich, Some(revision))
+                    .unwrap()
+                    .is_none()
+            );
         });
         DestroyWindow(window).unwrap();
         SetProcessWindowStation(previous_station).unwrap();

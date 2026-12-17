@@ -13,6 +13,7 @@ use std::{
 use maccanvas::{
     audit::{Audit, Guard},
     auth::Credentials,
+    clipboard::{Format, Payload, parse_snapshot},
     credentials::CredentialSource,
     files::{Client, Command, Event, Request},
     profiles::{AuthMode, Profile, SshHostKey},
@@ -30,6 +31,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 const PASSWORD: &str = "FixturePassword-DoNotPutInLogs";
+const RICH_TEXT: &[u8] = br"{\rtf1 PRIVATE_RICH_FORMAT}";
 const CLIPBOARD: &str = "PRIVATE_CLIPBOARD_MARKER \u{1f34e} caf\u{e9}\ntext";
 const HOME: &str = "/Users/fixture";
 
@@ -59,6 +61,7 @@ fn serve_owned_gui_fixture() {
 struct Evidence {
     files: Mutex<BTreeMap<String, Vec<u8>>>,
     clipboard: Mutex<Vec<u8>>,
+    clipboard_rtf: Mutex<Option<Vec<u8>>>,
     clipboard_failure: AtomicUsize,
     commands: Mutex<Vec<String>>,
     authentications: AtomicUsize,
@@ -274,29 +277,30 @@ impl server::Handler for Ssh {
                 channel.close().await.unwrap();
                 return;
             }
-            if command.contains("board.changeCount") {
-                if command.ends_with(" baseline") || command.ends_with(" 12") {
-                    channel.data(&b"12\n"[..]).await.unwrap();
-                } else {
-                    channel
-                        .data(format!("12:text\n{CLIPBOARD}").as_bytes())
-                        .await
-                        .unwrap();
-                }
-            } else if command.contains("fileHandleWithStandardOutput") {
-                let text = data.clipboard.lock().unwrap().clone();
-                channel.data(text.as_slice()).await.unwrap();
-            } else {
-                assert!(command.contains("setStringForType"));
-                let mut text = Vec::new();
+            if command.ends_with(" write") {
+                let mut wire = Vec::new();
                 while let Some(message) = channel.wait().await {
                     match message {
-                        ChannelMsg::Data { data } => text.extend_from_slice(&data),
+                        ChannelMsg::Data { data } => wire.extend_from_slice(&data),
                         ChannelMsg::Eof => break,
                         _ => (),
                     }
                 }
-                *data.clipboard.lock().unwrap() = text;
+                let (count, payload) = parse_snapshot(&wire).unwrap();
+                let payload = payload.unwrap();
+                assert_eq!(count as usize, payload.iter().count());
+                *data.clipboard_rtf.lock().unwrap() = payload.get(Format::Rtf).map(<[u8]>::to_vec);
+                *data.clipboard.lock().unwrap() = payload.get(Format::Text).unwrap().to_vec();
+                channel.data(&b"13\n"[..]).await.unwrap();
+            } else if command.ends_with(" baseline") || command.ends_with(" 12") {
+                channel.data(&b"12\n"[..]).await.unwrap();
+            } else {
+                let text = data.clipboard.lock().unwrap().clone();
+                let mut wire = format!("12\nT{:08}\n", text.len()).into_bytes();
+                wire.extend_from_slice(&text);
+                wire.extend_from_slice(format!("R{:08}\n", RICH_TEXT.len()).as_bytes());
+                wire.extend_from_slice(RICH_TEXT);
+                channel.data(wire.as_slice()).await.unwrap();
             }
             channel.exit_status(0).await.unwrap();
             channel.eof().await.unwrap();
@@ -647,8 +651,8 @@ fn verified_ssh_transfers_files_and_unicode_without_logging_contents_or_password
                 let (revision, text) = result.unwrap();
                 assert_eq!(revision, 12);
                 assert_eq!(
-                    text.as_ref().map(|text| text.as_str()),
-                    (previous == Some(11)).then_some(CLIPBOARD)
+                    text.as_ref().and_then(|payload| payload.get(Format::Text)),
+                    (previous == Some(11)).then_some(CLIPBOARD.as_bytes())
                 );
                 true
             }
@@ -657,22 +661,44 @@ fn verified_ssh_transfers_files_and_unicode_without_logging_contents_or_password
     }
     client.command(Command::CopyClipboard).unwrap();
     wait(&client, |event| match event {
-        Event::Clipboard(text) => {
-            assert_eq!(&*text, CLIPBOARD);
+        Event::Clipboard(payload) => {
+            assert_eq!(payload.get(Format::Text), Some(CLIPBOARD.as_bytes()));
+            assert_eq!(payload.get(Format::Rtf), Some(RICH_TEXT));
             true
         }
         Event::Failed(error) => panic!("Clipboard failed: {error}"),
         _ => false,
     });
+    let (reply, read) = tokio::sync::oneshot::channel();
+    client
+        .command(Command::ReadClipboardForSwitch {
+            previous: Some(11),
+            reply,
+        })
+        .unwrap();
+    let (revision, payload) = read.blocking_recv().unwrap().unwrap();
+    assert_eq!(revision, 12);
+    assert_eq!(payload.unwrap().get(Format::Rtf), Some(RICH_TEXT));
+    let mut payload = Payload::default();
+    payload
+        .insert(
+            Format::Text,
+            Zeroizing::new("OTHER_PRIVATE_TEXT \u{1f34e}".as_bytes().to_vec()),
+        )
+        .unwrap();
+    payload
+        .insert(Format::Rtf, Zeroizing::new(RICH_TEXT.to_vec()))
+        .unwrap();
     client
         .command(Command::SendClipboard {
-            text: Zeroizing::new("OTHER_PRIVATE_TEXT \u{1f34e}".into()),
+            payload,
             sequence: 42,
         })
         .unwrap();
     wait(&client, |event| match event {
-        Event::ClipboardSent(sequence) => {
+        Event::ClipboardSent { sequence, revision } => {
             assert_eq!(sequence, 42);
+            assert_eq!(revision, 13);
             true
         }
         Event::Failed(error) => panic!("Clipboard failed: {error}"),
@@ -681,6 +707,10 @@ fn verified_ssh_transfers_files_and_unicode_without_logging_contents_or_password
     assert_eq!(
         &*fixture.evidence.clipboard.lock().unwrap(),
         "OTHER_PRIVATE_TEXT \u{1f34e}".as_bytes()
+    );
+    assert_eq!(
+        fixture.evidence.clipboard_rtf.lock().unwrap().as_deref(),
+        Some(RICH_TEXT)
     );
     client
         .command(Command::Download {
@@ -701,6 +731,7 @@ fn verified_ssh_transfers_files_and_unicode_without_logging_contents_or_password
     for private in [
         PASSWORD,
         CLIPBOARD,
+        "PRIVATE_RICH_FORMAT",
         "OTHER_PRIVATE_TEXT",
         "FILE_CONTENTS_MUST_NOT_BE_LOGGED",
     ] {
@@ -714,6 +745,43 @@ fn verified_ssh_transfers_files_and_unicode_without_logging_contents_or_password
 }
 
 #[test]
+fn clipboard_sends_intact_across_ssh_packets_and_windows() {
+    let directory = tempfile::tempdir().unwrap();
+    let audit = Audit::start(directory.path().join("audit")).unwrap();
+    let fixture = Fixture::new();
+    let client = fixture.client(&audit, None, false);
+    connected(&client, &fixture);
+    for size in [38_723, 712_093, 3 * 1024 * 1024] {
+        let mut rich = br"{\rtf1 ".to_vec();
+        rich.resize(size - CLIPBOARD.len() - 1, b'x');
+        rich.push(b'}');
+        let mut payload = Payload::default();
+        payload
+            .insert(Format::Text, Zeroizing::new(CLIPBOARD.as_bytes().to_vec()))
+            .unwrap();
+        payload
+            .insert(Format::Rtf, Zeroizing::new(rich.clone()))
+            .unwrap();
+        client
+            .command(Command::SendClipboard {
+                payload,
+                sequence: 42,
+            })
+            .unwrap();
+        wait(&client, |event| match event {
+            Event::ClipboardSent { .. } => true,
+            Event::Failed(error) => panic!("Clipboard of {size} bytes failed: {error}"),
+            _ => false,
+        });
+        assert_eq!(
+            *fixture.evidence.clipboard.lock().unwrap(),
+            CLIPBOARD.as_bytes()
+        );
+        assert!(fixture.evidence.clipboard_rtf.lock().unwrap().as_ref() == Some(&rich));
+    }
+}
+
+#[test]
 fn clipboard_failures_report_safe_diagnostics_and_keep_ssh_connected() {
     let directory = tempfile::tempdir().unwrap();
     let mut audit = Audit::start(directory.path().join("audit")).unwrap();
@@ -721,7 +789,7 @@ fn clipboard_failures_report_safe_diagnostics_and_keep_ssh_connected() {
     let client = fixture.client(&audit, None, false);
     connected(&client, &fixture);
     for (failure, expected) in [
-        (1, "has no plain text"),
+        (1, "has no supported content"),
         (2, "JavaScript type error"),
         (3, "No structured diagnostic"),
     ] {
@@ -748,8 +816,9 @@ fn clipboard_failures_report_safe_diagnostics_and_keep_ssh_connected() {
         .store(0, Ordering::Relaxed);
     client.command(Command::CopyClipboard).unwrap();
     wait(&client, |event| match event {
-        Event::Clipboard(text) => {
-            assert_eq!(&*text, CLIPBOARD);
+        Event::Clipboard(payload) => {
+            assert_eq!(payload.get(Format::Text), Some(CLIPBOARD.as_bytes()));
+            assert_eq!(payload.get(Format::Rtf), Some(RICH_TEXT));
             true
         }
         Event::Failed(error) => panic!("Clipboard did not recover: {error}"),
